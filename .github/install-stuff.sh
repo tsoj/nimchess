@@ -54,7 +54,9 @@ extract() {
   local archive="$1" dest="$2"
   if [[ "$archive" == *.zip ]]; then
     echo "archive zip: $archive"
-    unzip -o "$archive" -d "$dest"
+    # Zips are only used on Windows. Git Bash may not have unzip and its GNU tar can't
+    # read zips, but the bsdtar that ships with Windows can.
+    "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$archive")" -C "$(cygpath -w "$dest")"
   else
     echo "archive tar: $archive"
     tar xf "$archive" -C "$dest"
@@ -97,12 +99,12 @@ case "$OS" in
   windows)
     SF_URL="https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-windows-x86-64-universal.zip"
     SF_SHA="3c8bf1f9ea66a09350a40df4f632288285ac206d99f33ab5842c408fc30b48a7"
-    SF_ARCHIVE="$(mktemp)"
+    SF_ARCHIVE="$(mktemp).zip"
     curl -fsSL -o "$SF_ARCHIVE" "$SF_URL"
     sha256check "$SF_ARCHIVE" "$SF_SHA"
 
     SF_TMPDIR="$(mktemp -d)"
-    unzip -o "$SF_ARCHIVE" -d "$SF_TMPDIR"
+    extract "$SF_ARCHIVE" "$SF_TMPDIR"
     rm -f "$SF_ARCHIVE"
 
     mkdir -p "$STOCKFISH_DIR"
