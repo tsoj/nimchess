@@ -114,8 +114,9 @@ suite "Game Tests":
     let fen = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1"
     let fenGame = newGame(fen = fen)
 
-    check fenGame.headers.getOrDefault("SetUp", "not set") == "1"
-    check fenGame.headers.getOrDefault("FEN", "not set") == fen
+    check fenGame.startPosition == fen.toPosition
+    check "SetUp" notin fenGame.headers
+    check "FEN" notin fenGame.headers
 
   test "game creation with default parameters":
     let defaultGame = newGame()

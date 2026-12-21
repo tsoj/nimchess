@@ -163,6 +163,9 @@ proc readSingleGameFromPgn(stream: Stream): Game =
   let (annotatedMoves, gameResult, preMoveComment) = parseMoveText(stream, startPos)
 
   var finalHeaders = headers
+  # The starting position is only stored in startPosition
+  finalHeaders.del("FEN")
+  finalHeaders.del("SetUp")
   if preMoveComment.len > 0:
     var key = "PreMoveComment"
     if key in finalHeaders:
@@ -238,21 +241,32 @@ proc readPgnFile*(filename: string, suppressWarnings = false): seq[Game] =
   return readPgnFromString(content, suppressWarnings = suppressWarnings)
 
 func toPgnString*(game: Game): string =
+  ## Convert a game to PGN. The "FEN" and "SetUp" tags are generated from
+  ## `game.startPosition` and must not be present in `game.headers`.
   result = ""
+
+  var headers = game.headers
+  for key in ["FEN", "SetUp"]:
+    doAssert key notin headers,
+      "Set startPosition instead of using the \"" & key & "\" header"
+
+  if game.startPosition != classicalStartPos:
+    headers["FEN"] = game.startPosition.fen
+    headers["SetUp"] = "1"
 
   const canonicalOrder = ["Event", "Site", "Date", "Round", "White", "Black", "Result"]
 
   for key in canonicalOrder:
-    if key in game.headers:
-      result &= &"[{key} \"{game.headers[key]}\"]\n"
+    if key in headers:
+      result &= &"[{key} \"{headers[key]}\"]\n"
 
   # Add headers
-  for key, value in game.headers:
+  for key, value in headers:
     if key notin canonicalOrder:
       result &= &"[{key} \"{value}\"]\n"
 
   # Add empty line after headers
-  if game.headers.len > 0:
+  if headers.len > 0:
     result &= "\n"
 
   # Add moves

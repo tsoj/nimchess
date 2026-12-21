@@ -497,6 +497,37 @@ lines } e5 *
     check reparsed[0].annotatedMoves[1].annotation == "Solid"
     check reparsed[0].annotatedMoves[2].annotation == ""
 
+  test "toPgnString generates FEN headers from custom start position":
+    const customFen = "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1"
+
+    for headers in [initTable[string, string](), {"Event": "x"}.toTable]:
+      var game = Game(headers: headers, startPosition: customFen.toPosition)
+      game.addMove("e4")
+
+      let pgn = game.toPgnString
+      check "[FEN \"" & customFen & "\"]\n" in pgn
+      check "[SetUp \"1\"]\n" in pgn
+      check "]\n\n1. e4" in pgn # blank line between headers and moves
+
+      let reparsed = pgn.readPgnFromString
+      check reparsed.len == 1
+      check reparsed[0] == game
+
+  test "Classical start position has no FEN headers":
+    let pgn = "[FEN \"" & classicalStartPos.fen & "\"]\n[SetUp \"1\"]\n\n1. e4 *\n"
+    let games = pgn.readPgnFromString
+    check games.len == 1
+    check games[0].startPosition == classicalStartPos
+    check games[0].headers.len == 0
+    check games[0].toPgnString == "1. e4 *\n"
+
+  test "toPgnString rejects manually set FEN and SetUp headers":
+    for (key, value) in {"FEN": classicalStartPos.fen, "SetUp": "1"}:
+      var game = newGame()
+      game.headers[key] = value
+      expect AssertionDefect:
+        discard game.toPgnString
+
   test "Empty annotations by default":
     let pgnContent = """
 [Event "NoComments"]

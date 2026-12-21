@@ -6,6 +6,7 @@ export tables
 
 type Game* = object
   headers*: Table[string, string]
+    ## PGN tags. "FEN" and "SetUp" must not be set here, use `startPosition` instead.
   annotatedMoves*: seq[tuple[move: Move, annotation: string]]
   startPosition*: Position = classicalStartPos
   result*: string = "*"
@@ -140,7 +141,7 @@ proc newGame*(
     mode: string = "",
 ): Game =
   ## Create a new game with the Seven Tag Roster and optional additional tags.
-  ## If FEN is provided, it overrides startPosition and SetUp tag is automatically added.
+  ## If FEN is provided, it overrides startPosition.
 
   result = Game()
 
@@ -156,13 +157,8 @@ proc newGame*(
   # Handle FEN and starting position
   if fen != "":
     result.startPosition = fen.toPosition()
-    result.headers["SetUp"] = "1"
-    result.headers["FEN"] = fen
   else:
     result.startPosition = startPosition
-    if startPosition != classicalStartPos:
-      result.headers["SetUp"] = "1"
-      result.headers["FEN"] = startPosition.fen()
 
   result.result = gameResult
 
