@@ -19,6 +19,14 @@ jobs:
         shell: bash
         run: .github/install-stuff.sh fastchess-extract stockfish-extract
 
+      # setup-nimble-action needs unzip, which the Windows runner image doesn't provide
+      - name: Install unzip
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          choco install unzip --version=6.0.0.20250209 -y --no-progress
+          unzip -v
+
       - name: Setup Nimble
         uses: nim-lang/setup-nimble-action@d27cc947821b39107883efa4a65f890a12d7d7d8
         with:
