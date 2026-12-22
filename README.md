@@ -78,7 +78,7 @@ echo "Best move: ", result.move.toSAN(startPos)
 
 ```nim
 # Implement a UCI chess engine
-type MyEngine = ref object of Engine
+type MyEngine = ref object of EngineBase
 
 method onGo(engine: MyEngine, params: GoParams): Move =
   let position = params.game.currentPosition

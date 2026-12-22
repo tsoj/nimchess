@@ -150,7 +150,7 @@ func enPassantTargetSquare*(move: Move, position: Position): Square =
   template flipOrNot(sq: Square): auto =
     if position.us == white: sq else: sq.mirrorVertically
 
-  if move.moved(position) == pawn and
+  if position[pawn].isSet(move.source) and
       not empty(move.source.toBitboard and rank(a2.flipOrNot())) and
       not empty(move.target.toBitboard and rank(a4.flipOrNot())):
     let targetSquare = toSquare(rank(a3.flipOrNot()) and file(move.source))

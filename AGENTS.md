@@ -12,6 +12,7 @@ nimchess: A fast and efficient chess library for Nim, with move generation and s
 │   │   ├── position.nim  # Chess position state: piece placement, castling rights, en passant, side to move, move counters
 │   │   ├── move.nim      # Move encoding, `doMove`, `isLegal`
 │   │   ├── movegen.nim   # Move generation, `legalMoves`, `isMate`
+│   │   ├── san.nim       # Fast SAN move resolution (internal, not exported)
 │   │   ├── strchess.nim  # FEN, SAN, UCI parsing/formatting
 │   │   ├── game.nim      # Game representation & history
 │   │   ├── pgn.nim       # PGN file I/O
@@ -50,8 +51,8 @@ No external Nim dependencies — only the Nim stdlib is used. Do not add third-p
 
 ## Error Handling
 
-- **`doAssert`** for internal invariants and library-misuse checks (always evaluated, even in release builds). Example: checking a square is occupied before querying its piece.
-- **`assert`** for hot-path sanity checks that should be compiled out in release. Example: bounds checks in move encoding, pseudolegality checks in `doMove`.
+- **`doAssert`** for internal invariants and library-misuse checks (always evaluated, even with `-d:danger`). Example: checking a square is occupied before querying its piece.
+- **`assert`** for hot-path sanity checks. They are still evaluated with `-d:release`, and only compiled out with `-d:danger` (or `--assertions:off`). Example: bounds checks in move encoding, pseudolegality checks in `doMove`.
 - **Exceptions** for user-facing / input-facing errors (malformed FEN, illegal PGN, invalid engine state). Use only built-in Nim stdlib exception types (`ValueError`, `IOError`, `IndexDefect`, etc.); no custom exception classes.
 
 ## Performance

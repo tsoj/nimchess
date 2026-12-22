@@ -191,11 +191,35 @@ func mirrorHorizontally*(position: Position): Position =
   for color in white .. black:
     swap result.rookSource[color][kingside], result.rookSource[color][queenside]
 
+func legalEnPassantTarget(position: Position): Square =
+  ## Returns the en passant target square if there is at least one legal
+  ## en passant capture, otherwise `noSquare`.
+  let
+    target = position.enPassantTarget
+    us = position.us
+    enemy = position.enemy
+
+  if target == noSquare:
+    return noSquare
+
+  for source in attackMaskPawnCapture(target, enemy) and position[pawn, us]:
+    var newPosition = position
+    newPosition.removePiece(enemy, pawn, attackMaskPawnQuiet(target, enemy).toSquare)
+    newPosition.movePiece(us, pawn, source, target)
+    if not newPosition.inCheck(us):
+      return target
+
+  noSquare
+
 func `~`*(a, b: Position): bool =
   ## Tests if two positions are repetition-equal.
   ## According to the threefold repetition definition, two positions are
   ## "the same" if pieces of the same type and color occupy the same squares,
   ## the same player has the move, the remaining castling rights are the same
   ## and the possibility to capture en passant is the same.
+  ## En passant targets that can't be captured legally are ignored.
   a.pieces == b.pieces and a.colors == b.colors and a.rookSource == b.rookSource and
-    a.us == b.us and a.enPassantTarget == b.enPassantTarget
+    a.us == b.us and (
+    a.enPassantTarget == b.enPassantTarget or
+    a.legalEnPassantTarget == b.legalEnPassantTarget
+  )

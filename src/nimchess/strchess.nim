@@ -1,4 +1,4 @@
-import types, position, move, movegen, bitboard, castling
+import types, position, move, movegen, bitboard, castling, san
 
 import std/[strutils, options, strformat]
 
@@ -328,113 +328,16 @@ func toSAN*(move: Move, position: Position): string =
     else:
       result = "O-O"
 
-  let inCheck = newPosition.inCheck(newPosition.us)
-  if newPosition.legalMoves.len == 0:
-    if inCheck:
-      result &= "#"
-    else:
-      result &= " 1/2-1/2"
-  else:
-    if inCheck:
-      result &= "+"
-    if newPosition.halfmoveClock > 100:
-      result &= " 1/2-1/2"
-
-func validSANMove(position: Position, move: Move, san: string): bool =
-  if san.len <= 1:
-    return false
-
-  # Find first non-whitespace segment without creating new strings
-  var start = 0
-  while start < san.len and san[start] in {' ', '\t', '\n', '\r'}:
-    inc start
-
-  var endPos = start + 1
-  while endPos + 1 < san.len and san[endPos + 1] notin {' ', '\t', '\n', '\r', '+', '#'}:
-    inc endPos
-
-  if start > endPos:
-    return false
-
-  # Check for castling moves
-  if endPos - start + 1 >= 5 and san[start .. start + 4] == "O-O-O":
-    return
-      move.isCastling and move.target == position.rookSource[position.us][queenside]
-  elif endPos - start + 1 >= 3 and san[start .. start + 2] == "O-O":
-    return move.isCastling and move.target == position.rookSource[position.us][kingside]
-
-  # Parse piece type
-  var pieceChar: char
-  var pos = start
-
-  if san[pos].isUpperAscii:
-    pieceChar = san[pos]
-    inc pos
-  else:
-    pieceChar = 'P' # Pawn move
-
-  let moved = pieceChar.toColoredPiece.piece
-
-  # Look for capture indicator and promotion, working backwards
-  var
-    isCapture = false
-    promoted = noPiece
-    targetEnd = endPos
-
-  # Check for promotion (=X at the end)
-  if targetEnd - 1 >= pos and san[targetEnd - 1] == '=':
-    promoted = san[targetEnd].toColoredPiece.piece
-    targetEnd -= 2
-
-  # Must have at least 2 chars for target square
-  if targetEnd - 1 < pos:
-    return false
-
-  proc toSquare(s: string): Square =
-    try:
-      parseEnum[Square](s)
-    except ValueError:
-      noSquare
-
-  # Extract target square from last 2 positions
-  let target = san[targetEnd - 1 .. targetEnd].toSquare
-  targetEnd -= 2
-
-  # Check for capture and source disambiguation
-  var
-    sourceRank = not 0.Bitboard
-    sourceFile = not 0.Bitboard
-
-  while pos <= targetEnd:
-    let c = san[pos]
-    case c
-    of 'x':
-      isCapture = true
-    of '1' .. '8':
-      sourceRank = rank(toSquare("a" & $c))
-    of 'a' .. 'h':
-      sourceFile = file(toSquare($c & "1"))
-    else:
-      discard # Skip other characters like annotations
-    inc pos
-
-  move.moved(position) == moved and (move.captured(position) != noPiece) == isCapture and
-    move.promoted == promoted and move.target == target and
-    not empty(sourceRank and sourceFile and move.source.toBitboard)
+  if newPosition.inCheck(newPosition.us):
+    result &= (if newPosition.legalMoves.len == 0: "#" else: "+")
 
 func toMove*(moveNotation: string, position: Position): Move =
-  if moveNotation.strip() in ["Z0", "--", "0000"]:
+  let notation = moveNotation.strip()
+  if notation in ["Z0", "--", "0000"]:
     return noMove
 
-  result = noMove
-  for move in position.legalMoves:
-    if validSANMove(position, move, moveNotation):
-      if not result.isNoMove:
-        raise newException(
-          ValueError,
-          fmt"Ambiguous SAN move notation: {moveNotation} (possible moves: {result}, {move})",
-        )
-      result = move
+  var newPosition: Position
+  result = notation.sanToMove(position, newPosition)
 
   if result.isNoMove:
     try:

@@ -1,5 +1,7 @@
-import nimchess/[strchess, pgn]
+import nimchess/[strchess, pgn, movegen]
 import std/[unittest, tables, streams, strutils]
+
+import testdata/examplefens
 
 suite "PGN Parser Tests":
   test "Move to SAN notation":
@@ -23,9 +25,9 @@ suite "PGN Parser Tests":
       ("7k/1p2Npbp/8/2P5/1P1r4/3b2QP/3q1pPK/2RB4 b - - 1 29", "f2f1n", "f1=N+"),
       ("4r3/3k4/8/8/8/8/q5PP/1R1KR3 w Q - 2 2", "d1b1", "O-O-O+"),
       ("8/8/8/B2p3Q/2qPp1P1/b7/2P2PkP/4K2R b K - 0 1", "g2h1", "Kxh1"),
-      ("8/8/rk6/8/8/6KR/8/8 w - - 100 10", "h3h6", "Rh6+ 1/2-1/2"),
-      ("8/8/rk6/8/8/6KR/8/8 w - - 100 10", "h3h5", "Rh5 1/2-1/2"),
-      ("8/8/8/8/8/1k6/3r4/K7 b - - 31 117", "d2b2", "Rb2 1/2-1/2"),
+      ("8/8/rk6/8/8/6KR/8/8 w - - 100 10", "h3h6", "Rh6+"),
+      ("8/8/rk6/8/8/6KR/8/8 w - - 100 10", "h3h5", "Rh5"),
+      ("8/8/8/8/8/1k6/3r4/K7 b - - 31 117", "d2b2", "Rb2"),
     ]
 
     for (fen, uciMove, sanMove) in testCases:
@@ -497,6 +499,44 @@ lines } e5 *
     check reparsed[0].annotatedMoves[1].annotation == "Solid"
     check reparsed[0].annotatedMoves[2].annotation == ""
 
+  test "Nested variations keep their parentheses":
+    let pgnContent = """
+[Event "NestedVariations"]
+[Result "*"]
+
+1. e4 e5 (1... c5 2. Nf3 (2. c3 d5 (2... Nf6) 3. exd5) 2... d6) 2. Nf3 *
+"""
+    const variation = "1... c5 2. Nf3 (2. c3 d5 (2... Nf6) 3. exd5) 2... d6"
+
+    let games = readPgnFromString(pgnContent)
+    check games.len == 1
+    check games[0].moves.len == 3
+    check games[0].annotatedMoves[1].annotation == variation
+
+    let reparsed = games.toPgnString.readPgnFromString
+    check reparsed.len == 1
+    check reparsed[0].moves == games[0].moves
+    check reparsed[0].annotatedMoves[1].annotation == variation
+
+  test "Round-trip of game continuing beyond the 50-move rule":
+    var game = newGame(fen = "4k3/8/8/8/8/8/8/R3K3 w - - 90 80", gameResult = "1-0")
+    for _ in 1 .. 10:
+      for move in ["Ra2", "Kd8", "Ra1", "Ke8"]:
+        game.addMove move
+
+    let reparsed = game.toPgnString.readPgnFromString
+    check reparsed.len == 1
+    check reparsed[0].moves == game.moves
+    check reparsed[0].result == "1-0"
+
+  test "Round-trip of game ending in stalemate":
+    var game = newGame(fen = "8/8/8/8/8/1k6/3r4/K7 b - - 31 117")
+    game.addMove "Rb2"
+
+    let pgn = game.toPgnString
+    check pgn.count("1/2-1/2") == 2 # "Result" header and final result token
+    check pgn.readPgnFromString[0].moves == game.moves
+
   test "toPgnString generates FEN headers from custom start position":
     const customFen = "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1"
 
@@ -623,3 +663,92 @@ lines } e5 *
           if expectedAnnotation.len > 0:
             check expectedAnnotation in am.annotation
           lineIndex += 1
+
+  test "SAN of legal moves is resolved to the same move":
+    for fen in someFens:
+      let position = fen.toPosition(suppressWarnings = true)
+      for move in position.legalMoves:
+        check move.toSAN(position).toMove(position) == move
+
+  test "SAN disambiguation":
+    # The knight on e2 is pinned, so only the knight on b1 can move to c3
+    check "Nc3".toMove("4r1k1/8/8/8/8/8/4N3/1N2K3 w - - 0 1".toPosition) ==
+      newMove(b1, c3)
+    # Without the pin it is ambiguous
+    const ambiguousFen = "6k1/8/8/8/8/8/4N3/1N2K3 w - - 0 1"
+    expect ValueError:
+      discard "Nc3".toMove(ambiguousFen.toPosition)
+    check "Nec3".toMove(ambiguousFen.toPosition) == newMove(e2, c3)
+
+  test "Castling written as king moving onto its own rook":
+    for (fen, san, castlingSan) in [
+      ("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1", "Kh1", "O-O"),
+      ("r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1", "Ka8", "O-O-O"),
+      ("3r1k1r/4pp2/8/8/8/8/8/4RKR1 w Gd - 1 1", "Kg1", "O-O"),
+    ]:
+      let position = fen.toPosition
+      check san.toMove(position).isCastling
+      check san.toMove(position) == castlingSan.toMove(position)
+
+    # No castling rights, or the king would move through check
+    for fen in ["4k3/8/8/8/8/8/8/4K2R w - - 0 1", "4kr2/8/8/8/8/8/8/4K2R w K - 0 1"]:
+      expect ValueError:
+        discard "Kh1".toMove(fen.toPosition)
+
+  test "Illegal SAN moves":
+    const fen = "r3k2r/P7/8/3pP3/8/8/4P3/R3K2R w KQkq - 0 1"
+    for san in [
+      "Kd1xh1", "Kg8", "a8", "axb8", "a8=K", "e6=Q", "exd6", "exd5", "Rxa7", "Ra7",
+      "e5", "Zf3", "e", "K", "",
+    ]:
+      expect ValueError:
+        discard san.toMove(fen.toPosition)
+
+  test "PGN larger than the read buffer":
+    var pgnContent = ""
+    for i in 0 ..< 3000:
+      # Varying lengths, such that chunk boundaries are at different places in the game
+      pgnContent.add "[Event \"" & $i & "\"]\r\n\r\n1. e4 {" & repeat("x", i mod 97) &
+        "\r\ny} e5 2. Nf3 (2. f4 (2. d4)) Nc6 1-0\r\n\r\n"
+    # A single line that is much longer than one chunk
+    pgnContent.add "[Event \"long\"]\n\n1. e4 {" & repeat("z", 300_000) & "} e5 0-1"
+
+    let games = readPgnFromString(pgnContent)
+    check games.len == 3001
+    for i in 0 ..< 3000:
+      check games[i].headers["Event"] == $i
+      check games[i].result == "1-0"
+      check games[i].moves.len == 4
+      check games[i].annotatedMoves[0].annotation == (repeat("x", i mod 97) & " y").strip
+    check games[^1].annotatedMoves[0].annotation.len == 300_000
+    check games[^1].moves.len == 2
+    check games[^1].result == "0-1"
+
+  test "Stream position after leaving the iterator":
+    let stream = newStringStream("[Event \"1\"]\n\n1. e4 *\n[Event \"2\"]\n\n1. d4 *\n")
+    for game in stream.readPgnFromStreamIter:
+      check game.headers["Event"] == "1"
+      break
+    check stream.getPosition == "[Event \"1\"]\n\n1. e4 *\n".len
+    let remainingGames = stream.readPgnFromStream
+    check remainingGames.len == 1
+    check remainingGames[0].headers["Event"] == "2"
+
+  test "Exceptions in the loop body are not swallowed by the iterator":
+    let stream = newStringStream("1. e4 *\n\n1. d4 *\n")
+    expect ValueError:
+      for game in stream.readPgnFromStreamIter(suppressWarnings = true):
+        raise newException(ValueError, "from loop body")
+
+  test "Header value that is a single quotation mark":
+    let games = readPgnFromString("[Event \"]\n\n1. e4 *\n")
+    check games.len == 1
+    check games[0].headers["Event"] == "\""
+
+  test "Reading continues after an illegal game":
+    let games = readPgnFromString(
+      "1. e4 Ke2 2. d4 {comment\n[Event \"x\"]} d5\n2. c4 *\n\n1. d4 *\n",
+      suppressWarnings = true,
+    )
+    check games.len == 1
+    check games[0].moves == @["d4".toMove(classicalStartPos)]

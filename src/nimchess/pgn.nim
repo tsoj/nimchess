@@ -1,244 +1,286 @@
-import strchess, movegen, position, game
-import std/[strutils, options, strformat, streams, tables, sequtils]
+import strchess, position, game, san
+import std/[strutils, strbasics, parseutils, strformat, streams, tables]
 
 export game, position, move
 export tables, streams
 
-proc parseHeaders(stream: Stream): Table[string, string] =
-  result = initTable[string, string]()
-  var line = ""
+type PgnReader = object
+  ## Splits a stream into lines. The stream is read in large chunks and lines are only
+  ## slices of `buffer`, so that no allocation or stream access is needed for each line.
+  stream: Stream
+  buffer: string
+  bufferPosition: int ## position of `buffer[0]` in the stream
+  lineStart, lineEnd: int ## current line is `buffer[lineStart ..< lineEnd]`
+  nextLineStart: int
+  lineNumber: int ## number of the current line, starting from 1
 
-  while not stream.atEnd():
-    let currentPos = stream.getPosition()
-    line = stream.readLine().strip()
+proc newPgnReader(stream: Stream): PgnReader =
+  PgnReader(stream: stream, bufferPosition: stream.getPosition())
+
+proc nextLine(reader: var PgnReader): bool =
+  ## Advances to the next line. Returns false at the end of the stream.
+  const chunkSize = 1 shl 16
+
+  var
+    searchStart = reader.nextLineStart
+    nextLineStart = -1
+  while nextLineStart == -1:
+    let newlineIndex = reader.buffer.find('\n', start = searchStart)
+    if newlineIndex != -1:
+      reader.lineEnd = newlineIndex
+      nextLineStart = newlineIndex + 1
+    else:
+      # Keep only the unfinished line and read the next chunk behind it
+      reader.buffer = reader.buffer.substr(reader.nextLineStart)
+      reader.bufferPosition += reader.nextLineStart
+      reader.nextLineStart = 0
+
+      searchStart = reader.buffer.len
+      reader.buffer.setLen(searchStart + max(chunkSize, searchStart))
+      let numRead =
+        reader.stream.readDataStr(reader.buffer, searchStart ..< reader.buffer.len)
+      reader.buffer.setLen(searchStart + numRead)
+
+      if numRead == 0:
+        if reader.buffer.len == 0:
+          return false
+        reader.lineEnd = reader.buffer.len
+        nextLineStart = reader.buffer.len
+
+  reader.lineStart = reader.nextLineStart
+  reader.nextLineStart = nextLineStart
+  reader.lineNumber += 1
+  if reader.lineEnd > reader.lineStart and reader.buffer[reader.lineEnd - 1] == '\r':
+    reader.lineEnd -= 1
+  true
+
+proc unreadLine(reader: var PgnReader) =
+  ## Makes the next call to `nextLine` return the current line again.
+  reader.nextLineStart = reader.lineStart
+  reader.lineNumber -= 1
+
+func strippedSlice(s: string, slice: Slice[int]): Slice[int] =
+  ## Shrinks `slice` such that `s[slice]` has no leading or trailing whitespace.
+  result = slice
+  while result.a <= result.b and s[result.a] in Whitespace:
+    result.a += 1
+  while result.a <= result.b and s[result.b] in Whitespace:
+    result.b -= 1
+
+proc readHeaders(reader: var PgnReader): Table[string, string] =
+  result = initTable[string, string]()
+
+  while reader.nextLine():
+    let line = reader.buffer.strippedSlice(reader.lineStart ..< reader.lineEnd)
     if line.len == 0:
       continue
 
-    if not line.startsWith("["):
-      # Put back the line by seeking back
-      stream.setPosition(currentPos)
+    if reader.buffer[line.a] != '[':
+      reader.unreadLine()
       break
 
-    if not line.endsWith("]"):
-      raise newException(ValueError, "Invalid header format: " & line)
+    let spacePos = reader.buffer.find(' ', start = line.a, last = line.b)
+    if reader.buffer[line.b] != ']' or spacePos == -1:
+      raise newException(ValueError, "Invalid header format: " & reader.buffer[line])
 
-    let headerContent = line[1 ..^ 2] # Remove [ and ]
-    let spacePos = headerContent.find(' ')
-    if spacePos == -1:
-      raise newException(ValueError, "Invalid header format: " & line)
-
-    let key = headerContent[0 ..< spacePos]
-    var value = headerContent[spacePos + 1 ..^ 1].strip()
+    var value = reader.buffer.strippedSlice(spacePos + 1 .. line.b - 1)
 
     # Remove quotes if present
-    if value.startsWith("\"") and value.endsWith("\""):
-      value = value[1 ..^ 2]
+    if value.len >= 2 and reader.buffer[value.a] == '"' and reader.buffer[value.b] == '"':
+      value = value.a + 1 .. value.b - 1
 
-    result[key] = value
+    result[reader.buffer[line.a + 1 ..< spacePos]] = reader.buffer[value]
 
-type CommentState = object
-  comments: seq[string]
-  closeChars: seq[char]
+func appendComment(target: var string, comment: string) =
+  if target.len > 0:
+    target.add ' '
+  target.add comment
 
-func isInComment(state: var CommentState): bool =
-  state.closeChars.len > 0
+proc readMoveText(reader: var PgnReader, game: var Game): string =
+  ## Reads the moves, annotations and result into `game`, starting from
+  ## `game.startPosition`. Returns the comment before the first move.
+  const
+    separators = Whitespace + {'.', '!', '?', '+', '#'}
+    tokenEnds = separators + {'{', '(', ';'}
 
-proc cleanLineOfComments(line: string, state: var CommentState): string =
-  result = ""
+  var
+    position = game.startPosition
+    newPosition: Position
+    preMoveComment = ""
+    comment = ""
+    commentEnd = '}'
+    commentDepth = 0 # can be larger than 1 to support parsing RAV
+    hasResult = false
+    error = ""
+
+  template buffer(): string =
+    reader.buffer
 
   template finalizeComment() =
-    state.comments[^1] = state.comments[^1].strip()
-    result.add fmt" $${state.comments.len - 1} "
-
-  if state.isInComment:
-    state.comments[^1].add ' '
-
-  for i, c in line:
-    if state.isInComment:
-      if c == state.closeChars[^1]:
-        state.closeChars.setLen(state.closeChars.len - 1)
-        if state.closeChars.len == 0:
-          finalizeComment()
-      else:
-        if state.closeChars[^1] == ')' and c == '(': # to support parsing RAV
-          state.closeChars.add ')'
-        doAssert state.comments.len > 0
-        state.comments[^1].add c
+    strbasics.strip(comment) # in-place
+    if game.annotatedMoves.len > 0:
+      game.annotatedMoves[^1].annotation.appendComment(comment)
     else:
-      if c == ';':
-        let rest = line[i + 1 ..^ 1]
-        if rest.len > 0:
-          state.comments.add rest
-          finalizeComment()
-        break
-      elif c in ['(', '{']:
-        state.comments.add ""
-        state.closeChars.add(if c == '(': ')' else: '}')
-      else:
-        result.add c
+      preMoveComment.appendComment(comment)
+    comment.setLen(0)
 
-proc parseMoveText(
-    stream: Stream, startPos: Position
-): (seq[tuple[move: Move, annotation: string]], string, string) =
-  ## Returns (annotated moves, game result, pre-move comment)
-  var
-    annotatedMoves: seq[tuple[move: Move, annotation: string]] = @[]
-    position = startPos
-    content = ""
-    commentState: CommentState
-    gameResult = none string
+  while not hasResult and reader.nextLine():
+    let lineEnd = reader.lineEnd
+    var i = reader.lineStart
 
-  const resultTokens = ["1-0", "0-1", "1/2-1/2", "*"]
-
-  # Read until we hit the next game, game result, or end of stream
-  while not stream.atEnd() and gameResult.isNone:
-    let currentPos = stream.getPosition()
-    let line = stream.readLine()
-
-    # Clean the line of comments first, capturing comment text
-    let cleanLine = cleanLineOfComments(line, commentState).strip()
-
-    # If we hit a line starting with [, it's the next game's headers (only check if not in comment)
-    if not commentState.isInComment and cleanLine.startsWith("["):
-      # Put the line back by seeking to its start
-      stream.setPosition(currentPos)
-      break
-
-    # Check for game results in the clean line
-    let tokens = cleanLine.split()
-    for token in tokens:
-      if token in resultTokens:
-        gameResult = some token
+    if commentDepth > 0:
+      comment.add ' '
+    else:
+      i += buffer.skipWhitespace(start = i)
+      if i < lineEnd and buffer[i] == '[':
+        # Headers of the next game
+        reader.unreadLine()
         break
 
-    content.add(cleanLine & " ")
+    while i < lineEnd:
+      let
+        c = buffer[i]
+        start = i
+      i += 1
 
-  # Clean up the move text further
-  content = content.multiReplace(({'\n', '\r', '\t', '.', '!', '?', '+', '#'}, ' '))
+      if commentDepth > 0:
+        if c == commentEnd:
+          commentDepth -= 1
+        elif c == '(' and commentEnd == ')':
+          commentDepth += 1
 
-  # Split into tokens
-  let tokens = content.split().filterIt(it.len > 0)
+        if commentDepth > 0:
+          i += buffer.skipUntil({'(', ')', '}', '\n'}, start = i)
+          comment.add buffer.toOpenArray(start, min(i, lineEnd) - 1)
+        else:
+          finalizeComment()
+      elif c in {'{', '('}:
+        commentDepth = 1
+        commentEnd = if c == '{': '}' else: ')'
+      elif c == ';':
+        if i < lineEnd:
+          comment = buffer[i ..< lineEnd]
+          finalizeComment()
+        break
+      elif c notin separators:
+        i += buffer.skipUntil(tokenEnds, start = i)
+        template token(): untyped =
+          buffer.toOpenArray(start, i - 1)
 
-  var preMoveComment = ""
+        let isNumber = buffer.skipWhile(Digits, start = start) == i - start
+        if isNumber or c == '$':
+          discard # move number or numeric annotation glyph
+        elif c in {'0', '1', '*'} and
+            (token == "1-0" or token == "0-1" or token == "1/2-1/2" or token == "*"):
+          if not hasResult:
+            game.result = buffer[start ..< i]
+          hasResult = true
+        elif error.len == 0:
+          try:
+            var move = token.sanToMove(position, newPosition)
+            if move.isNoMove:
+              # Null move, UCI notation, or illegal
+              move = buffer[start ..< i].toMove(position)
+              newPosition = position.doMove(move, allowNullMove = true)
+            game.annotatedMoves.add (move: move, annotation: "")
+            position = newPosition
+          except ValueError as e:
+            # Raised later, the rest of this game still needs to be skipped
+            error = e.msg
 
-  template appendComment(target: var string, comment: string) =
-    if target.len > 0:
-      target.add(" ")
-    target.add(comment)
+  if error.len > 0:
+    raise newException(ValueError, error)
 
-  for token in tokens:
-    # Handle $$<n> comment markers
-    if token.startsWith("$$"):
-      let comment = commentState.comments[parseInt(token[2 ..^ 1])]
-      if annotatedMoves.len > 0:
-        annotatedMoves[^1].annotation.appendComment(comment)
-      else:
-        preMoveComment.appendComment(comment)
-      continue
+  preMoveComment
 
-    # Skip empty tokens or pure numbers or special $ markers
-    if token.len == 0 or token.allIt(it.isDigit()) or token in resultTokens or
-        token.startsWith("$"):
-      continue
+proc readGame(reader: var PgnReader): Game =
+  result = Game(headers: reader.readHeaders())
 
-    let move = toMove(token, position)
-    annotatedMoves.add((move: move, annotation: ""))
-    position = position.doMove(move, allowNullMove = true)
-
-  return (annotatedMoves, gameResult.get(otherwise = "*"), preMoveComment)
-
-proc readSingleGameFromPgn(stream: Stream): Game =
-  if stream.atEnd():
-    raise newException(ValueError, "Can't read PGN from finished stream")
-
-  let headers = parseHeaders(stream)
-
-  # Determine starting position
-  let startPos =
-    if "FEN" in headers:
-      toPosition(headers["FEN"])
-    else:
-      toPosition("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")
-
-  let (annotatedMoves, gameResult, preMoveComment) = parseMoveText(stream, startPos)
-
-  var finalHeaders = headers
   # The starting position is only stored in startPosition
-  finalHeaders.del("FEN")
-  finalHeaders.del("SetUp")
+  if "FEN" in result.headers:
+    result.startPosition = toPosition(result.headers["FEN"])
+    result.headers.del("FEN")
+  result.headers.del("SetUp")
+
+  let preMoveComment = reader.readMoveText(result)
   if preMoveComment.len > 0:
     var key = "PreMoveComment"
-    if key in finalHeaders:
+    if key in result.headers:
       var n = 1
-      while key & $n in finalHeaders:
+      while key & $n in result.headers:
         n += 1
       key = key & $n
-    finalHeaders[key] = preMoveComment
+    result.headers[key] = preMoveComment
 
-  result = Game(
-    headers: finalHeaders,
-    annotatedMoves: annotatedMoves,
-    startPosition: startPos,
-    result: gameResult,
-  )
+proc nextGame(reader: var PgnReader, game: var Game, suppressWarnings: bool): bool =
+  ## Reads the next valid game into `game`. Returns false if there is none.
+  var firstLineNumber = 0
 
-iterator readPgnFromStreamIter*(stream: Stream, suppressWarnings = false): Game =
-  var lastGoodPosition = 0
-
-  while not stream.atEnd():
-    # Skip empty lines
-    var line = ""
-    while not stream.atEnd():
-      let pos = stream.getPosition()
-      line = stream.readLine().strip()
-      if line.len > 0:
-        stream.setPosition(pos)
-        break
-
-    if stream.atEnd():
-      break
+  while reader.nextLine():
+    if reader.buffer.strippedSlice(reader.lineStart ..< reader.lineEnd).len == 0:
+      continue
+    if firstLineNumber == 0:
+      firstLineNumber = reader.lineNumber
+    reader.unreadLine()
 
     try:
-      let game = readSingleGameFromPgn(stream)
-      lastGoodPosition = stream.getPosition()
-      yield game
-    except ValueError:
+      game = reader.readGame()
+      return true
+    except ValueError as e:
       if not suppressWarnings:
-        let currentPos = stream.getPosition()
-        stream.setPosition(0)
-        var
-          lineNumberEnd = 1
-          lineNumberStart = 1
-        for i in 0 ..< currentPos:
-          if stream.readChar() == '\n':
-            lineNumberEnd += 1
-            if i <= lastGoodPosition:
-              lineNumberStart += 1
+        echo &"WARNING: Failed to read game between lines {firstLineNumber} and {reader.lineNumber}\n--> ",
+          e.msg
 
-        assert currentPos == stream.getPosition()
-        echo &"WARNING: Failed to read game between lines {lineNumberStart} and {lineNumberEnd}\n--> ",
-          getCurrentException().msg
+  false
+
+iterator readPgnFromStreamIter*(stream: Stream, suppressWarnings = false): Game =
+  ## Iterates over the games in `stream`, without loading the whole stream into memory.
+  ## Games that can't be parsed are skipped.
+  ##
+  ## The stream is read in chunks. While iterating, its position may therefore be ahead of
+  ## the current game. After leaving the loop, it is directly behind the last read game.
+  var
+    reader = newPgnReader(stream)
+    game: Game
+  try:
+    while reader.nextGame(game, suppressWarnings = suppressWarnings):
+      yield game
+  finally:
+    stream.setPosition(reader.bufferPosition + reader.nextLineStart)
 
 iterator readPgnFileIter*(filename: string, suppressWarnings = false): Game =
   let fileStream = newFileStream(filename, fmRead)
   if fileStream == nil:
     raise newException(IOError, fmt"Couldn't open file: {filename}")
-  for game in readPgnFromStreamIter(fileStream, suppressWarnings = suppressWarnings):
-    yield game
+  try:
+    for game in readPgnFromStreamIter(fileStream, suppressWarnings = suppressWarnings):
+      yield game
+  finally:
+    fileStream.close()
+
+proc readAllGames(stream: Stream, suppressWarnings: bool): seq[Game] =
+  var
+    reader = newPgnReader(stream)
+    game: Game
+  while reader.nextGame(game, suppressWarnings = suppressWarnings):
+    result.add move(game)
 
 proc readPgnFromStream*(stream: StringStream, suppressWarnings = false): seq[Game] =
-  for game in stream.readPgnFromStreamIter(suppressWarnings = suppressWarnings):
-    result.add game
+  readAllGames(stream, suppressWarnings = suppressWarnings)
 
 proc readPgnFromString*(content: string, suppressWarnings = false): seq[Game] =
   let stream = newStringStream(content)
   defer:
     stream.close()
-  return readPgnFromStream(stream, suppressWarnings = suppressWarnings)
+  readAllGames(stream, suppressWarnings = suppressWarnings)
 
 proc readPgnFile*(filename: string, suppressWarnings = false): seq[Game] =
-  let content = readFile(filename)
-  return readPgnFromString(content, suppressWarnings = suppressWarnings)
+  let stream = newFileStream(filename, fmRead)
+  if stream == nil:
+    raise newException(IOError, fmt"Couldn't open file: {filename}")
+  defer:
+    stream.close()
+  readAllGames(stream, suppressWarnings = suppressWarnings)
 
 func toPgnString*(game: Game): string =
   ## Convert a game to PGN. The "FEN" and "SetUp" tags are generated from

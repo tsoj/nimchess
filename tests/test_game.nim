@@ -110,6 +110,37 @@ suite "Game Tests":
     check not repGame.fivefoldRepetition(0) # starting position
     check not repGame.fivefoldRepetition(4) # after first repetition cycle
 
+  test "repetition detection - only legal en passant captures matter":
+    const cycle = ["Ke8", "Kg1", "Kd8", "Kh1"]
+
+    # dxe3 would expose the black king to the rook on d1, so it's not legal
+    var pinnedGame = newGame(fen = "3k4/8/8/8/3p4/8/4P3/3R3K w - - 0 1")
+    pinnedGame.addMove "e4"
+    for _ in 1 .. 2:
+      for move in cycle:
+        pinnedGame.addMove move
+    check pinnedGame.repetitionCount() == 3
+    check pinnedGame.hasRepetition()
+
+    # Without the pin dxe3 is legal, so the first position is a different one
+    var legalGame = newGame(fen = "3k4/8/8/8/3p4/8/4P3/2R4K w - - 0 1")
+    legalGame.addMove "e4"
+    for _ in 1 .. 2:
+      for move in cycle:
+        legalGame.addMove move
+    check legalGame.repetitionCount() == 2
+    check not legalGame.hasRepetition()
+
+    # Only one of the two capturing pawns is pinned, so en passant is possible
+    check not (
+      "3k4/8/8/8/3pPp2/8/8/3R3K b - e3 0 1".toPosition ~
+      "3k4/8/8/8/3pPp2/8/8/3R3K b - - 0 1".toPosition
+    )
+
+    # Removing both pawns from the rank would expose the king
+    check "8/8/8/8/k2pP2R/8/8/7K b - e3 0 1".toPosition ~
+      "8/8/8/8/k2pP2R/8/8/7K b - - 0 1".toPosition
+
   test "FEN starting position":
     let fen = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1"
     let fenGame = newGame(fen = fen)
