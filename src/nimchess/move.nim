@@ -284,74 +284,75 @@ func doMove*(
     if move.isNoMove:
       return position.doNullMove()
 
-  result = position
-  assert result.isPseudoLegal(move), $position & ", " & $move
+  assert position.isPseudoLegal(move), $position & ", " & $move
   let
     target = move.target
     source = move.source
     moved = move.moved(position)
     captured = move.captured(position)
     promoted = move.promoted
-    enPassantTarget = move.enPassantTargetSquare(position)
-    us = result.us
-    enemy = result.enemy
+    us = position.us
+    enemy = position.enemy
 
-  if enPassantTarget != noSquare:
-    result.enPassantTarget = enPassantTarget
-  else:
-    result.enPassantTarget = noSquare
+  result = position
+  result.us = enemy
+  result.enPassantTarget = move.enPassantTargetSquare(position)
+  result.halfmovesPlayed = position.halfmovesPlayed + 1
+  result.halfmoveClock =
+    if moved == pawn or captured != noPiece:
+      0
+    else:
+      position.halfmoveClock + 1
 
   if moved == king:
     result.rookSource[us] = [noSquare, noSquare]
-
   for side in queenside .. kingside:
     if result.rookSource[us][side] == source:
       result.rookSource[us][side] = noSquare
     if result.rookSource[enemy][side] == target:
       result.rookSource[enemy][side] = noSquare
 
-  # en passant
-  if move.isEnPassantCapture:
-    result.removePiece(enemy, pawn, attackMaskPawnQuiet(target, enemy).toSquare)
+  if move.isCastling:
+    let castlingSide = move.castlingSide(position)
+    result.removePiece(us, king, source)
+    result.removePiece(us, rook, target)
+    result.addPiece(us, king, castlingKingTarget(us, castlingSide))
+    result.addPiece(us, rook, castlingRookTarget(us, castlingSide))
+    return
 
-  # removing captured piece
+  if move.isEnPassantCapture:
+    result.removePiece(enemy, pawn, target.up(enemy))
   elif captured != noPiece:
     result.removePiece(enemy, captured, target)
 
-  # castling
-  if move.isCastling:
-    let
-      rookSource = target
-      kingSource = source
-      castlingSide = move.castlingSide(position)
-      rookTarget = castlingRookTarget(us, castlingSide)
-      kingTarget = castlingKingTarget(us, castlingSide)
-
-    result.removePiece(us, king, kingSource)
-    result.removePiece(us, rook, rookSource)
-
-    for (piece, source, target) in [
-      (king, kingSource, kingTarget), (rook, rookSource, rookTarget)
-    ]:
-      result.addPiece(us, piece, target)
-
-  # moving piece
+  if promoted != noPiece:
+    result.removePiece(us, pawn, source)
+    result.addPiece(us, promoted, target)
   else:
-    if promoted != noPiece:
-      result.removePiece(us, moved, source)
-      result.addPiece(us, promoted, target)
-    else:
-      result.movePiece(us, moved, source, target)
+    result.movePiece(us, moved, source, target)
 
-  result.halfmovesPlayed += 1
-  result.halfmoveClock += 1
-  if moved == pawn or captured != noPiece:
-    result.halfmoveClock = 0
+func leavesKingInCheck*(position: Position, move: Move): bool =
+  ## Returns true if the own king would be in check after the pseudo-legal `move`.
+  if move.isCastling:
+    return position.doMove(move).inCheck(position.us)
 
-  result.us = result.enemy
+  let
+    enemy = position.enemy
+    kings = position[king, position.us]
+    source = move.source.toBitboard
+    target = move.target.toBitboard
+    captured =
+      if move.isEnPassantCapture:
+        target.up(enemy)
+      else:
+        target
+    occupancy = (position.occupancy and not (source or captured)) or target
+    kingMoved = not empty(kings and source)
+    kingSquare = (if kingMoved: kings xor source xor target else: kings).toSquare
+
+  if kingSquare == noSquare:
+    return false
+  not empty(position.attackers(enemy, kingSquare, occupancy) and not captured)
 
 func isLegal*(position: Position, move: Move): bool =
-  if not position.isPseudoLegal(move):
-    return false
-  let newPosition = position.doMove(move)
-  return not newPosition.inCheck(position.us)
+  position.isPseudoLegal(move) and not position.leavesKingInCheck(move)

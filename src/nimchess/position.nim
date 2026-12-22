@@ -100,8 +100,9 @@ func attacksFrom*(position: Position, piece: Piece, square: Square): Bitboard =
 func attacksFrom*(position: Position, square: Square): Bitboard =
   position.attacksFrom(position.pieceAt(square), square)
 
-func attackers*(position: Position, attacker: Color, target: Square): Bitboard =
-  let occupancy = position.occupancy
+func attackers*(
+    position: Position, attacker: Color, target: Square, occupancy: Bitboard
+): Bitboard =
   (
     (bishop.attackMask(target, occupancy) and (position[bishop] or position[queen])) or
     (rook.attackMask(target, occupancy) and (position[rook] or position[queen])) or
@@ -109,6 +110,9 @@ func attackers*(position: Position, attacker: Color, target: Square): Bitboard =
     (king.attackMask(target, occupancy) and position[king]) or
     (attackMaskPawnCapture(target, attacker.opposite) and position[pawn])
   ) and position[attacker]
+
+func attackers*(position: Position, attacker: Color, target: Square): Bitboard =
+  position.attackers(attacker, target, position.occupancy)
 
 func isAttacked*(position: Position, us: Color, target: Square): bool =
   not empty position.attackers(us.opposite, target)

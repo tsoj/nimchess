@@ -59,6 +59,8 @@ No external Nim dependencies — only the Nim stdlib is used. Do not add third-p
 
 Performance matters in the core move generation and bitboard paths (move.nim, movegen.nim, bitboard.nim, position.nim). In these areas, prefer efficient code and avoid unnecessary allocations.
 
+- Benchmark with LTO (see the flags in `README.md`). Without it, small functions are not inlined across modules, which makes move generation several times slower.
+
 For non-hot-path code (FEN/PGN parsing, engine communication, string formatting), prefer simplicity and readability over performance-centric engineering. If fast performance comes naturally from simple code, great — but do not prematurely optimize these areas.
 
 ## Updating this file (AGENTS.md)

@@ -752,3 +752,16 @@ lines } e5 *
     )
     check games.len == 1
     check games[0].moves == @["d4".toMove(classicalStartPos)]
+
+  test "Zero bytes are treated as whitespace":
+    const headers = "[Event \"Zero bytes\"]\n\n"
+    for pgn in [
+      headers & "1. e4 e5 0-1\0\0",
+      headers & "1. e4 e5 0-1\n\n\0\0\n",
+      headers & "1. e4\0e5 0-1",
+      "\0" & headers & "1. e4 e5 0-1",
+    ]:
+      let games = readPgnFromString(pgn)
+      check games.len == 1
+      check games[0].moves.len == 2
+      check games[0].result == "0-1"

@@ -59,12 +59,15 @@ proc unreadLine(reader: var PgnReader) =
   reader.nextLineStart = reader.lineStart
   reader.lineNumber -= 1
 
+# Some PGN files contain zero bytes, for example as padding at the end
+const pgnWhitespace = Whitespace + {'\0'}
+
 func strippedSlice(s: string, slice: Slice[int]): Slice[int] =
   ## Shrinks `slice` such that `s[slice]` has no leading or trailing whitespace.
   result = slice
-  while result.a <= result.b and s[result.a] in Whitespace:
+  while result.a <= result.b and s[result.a] in pgnWhitespace:
     result.a += 1
-  while result.a <= result.b and s[result.b] in Whitespace:
+  while result.a <= result.b and s[result.b] in pgnWhitespace:
     result.b -= 1
 
 proc readHeaders(reader: var PgnReader): Table[string, string] =
@@ -100,7 +103,7 @@ proc readMoveText(reader: var PgnReader, game: var Game): string =
   ## Reads the moves, annotations and result into `game`, starting from
   ## `game.startPosition`. Returns the comment before the first move.
   const
-    separators = Whitespace + {'.', '!', '?', '+', '#'}
+    separators = pgnWhitespace + {'.', '!', '?', '+', '#'}
     tokenEnds = separators + {'{', '(', ';'}
 
   var
@@ -131,7 +134,7 @@ proc readMoveText(reader: var PgnReader, game: var Game): string =
     if commentDepth > 0:
       comment.add ' '
     else:
-      i += buffer.skipWhitespace(start = i)
+      i += buffer.skipWhile(pgnWhitespace, start = i)
       if i < lineEnd and buffer[i] == '[':
         # Headers of the next game
         reader.unreadLine()

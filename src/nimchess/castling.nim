@@ -51,23 +51,7 @@ func blockSensitive*(
 
 func checkSensitive*(
     us: Color, castlingSide: CastlingSide, kingSource: Square
-): seq[Square] =
-  const checkSensitive = block:
-    var checkSensitive:
-      array[white .. black, array[CastlingSide, array[a1 .. h8, seq[Square]]]]
-
-    for color in white .. black:
-      for castlingSide in queenside .. kingside:
-        for kingSource in a1 .. h8:
-          let b =
-            blockSensitiveKing[color][castlingSide][kingSource] and
-            # I don't need to check if the king will be in check after the move is done
-            (
-              kingSource.toBitboard or
-              not kingTargetTable[color][castlingSide].toBitboard
-            )
-          for square in b:
-            checkSensitive[color][castlingSide][kingSource].add(square)
-
-    checkSensitive
-  checkSensitive[us][castlingSide][kingSource]
+): Bitboard =
+  # I don't need to check if the king will be in check after the move is done
+  blockSensitiveKing[us][castlingSide][kingSource] and
+    (kingSource.toBitboard or not kingTargetTable[us][castlingSide].toBitboard)

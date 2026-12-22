@@ -20,7 +20,7 @@ func addMove(
     index += 1
 
 func generateCaptures(
-    position: Position, piece: Piece, moves: var openArray[Move]
+    position: Position, piece: static Piece, moves: var openArray[Move]
 ): int =
   result = 0
   for source in position[position.us] and position[piece]:
@@ -37,7 +37,9 @@ func generateCaptures(
         promoted = noPiece,
       )
 
-func generateQuiets(position: Position, piece: Piece, moves: var openArray[Move]): int =
+func generateQuiets(
+    position: Position, piece: static Piece, moves: var openArray[Move]
+): int =
   let occupancy = position.occupancy
   result = 0
   for source in position[position.us] and position[piece]:
@@ -186,7 +188,7 @@ func generateCaptures*(position: Position, moves: var openArray[Move]): int =
   ## Generates pseudo-legal capture moves and writes the into the `moves` array, starting from index 0.
   ## This function will silently stop generating moves if the `moves` array fills up.
   result = position.generatePawnCaptures(moves)
-  for piece in knight .. king:
+  for piece in (knight, bishop, rook, queen, king).fields:
     result += position.generateCaptures(piece, moves.toOpenArray(result, moves.len - 1))
 
 func generateQuiets*(position: Position, moves: var openArray[Move]): int =
@@ -194,7 +196,7 @@ func generateQuiets*(position: Position, moves: var openArray[Move]): int =
   ## This function will silently stop generating moves if the `moves` array fills up.
   result = position.generatePawnQuiets(moves)
   result += position.generateCastlingMoves(moves.toOpenArray(result, moves.len - 1))
-  for piece in knight .. king:
+  for piece in (knight, bishop, rook, queen, king).fields:
     result += position.generateQuiets(piece, moves.toOpenArray(result, moves.len - 1))
 
 func generateMoves*(position: Position, moves: var openArray[Move]): int =
@@ -204,16 +206,14 @@ func generateMoves*(position: Position, moves: var openArray[Move]): int =
   result += position.generateQuiets(moves.toOpenArray(result, moves.len - 1))
 
 func legalMoves*(position: Position): seq[Move] =
-  var pseudoLegalMoves: array[320, Move]
+  var pseudoLegalMoves {.noinit.}: array[320, Move]
   let numMoves = position.generateMoves(pseudoLegalMoves)
   doAssert pseudoLegalMoves.len > numMoves
 
   result = newSeqOfCap[Move](numMoves)
-  for move in pseudoLegalMoves[0 ..< numMoves]:
-    let newPosition = position.doMove(move)
-    if newPosition.inCheck(position.us):
-      continue
-    result.add move
+  for move in pseudoLegalMoves.toOpenArray(0, numMoves - 1):
+    if not position.leavesKingInCheck(move):
+      result.add move
 
 func isMate*(position: Position): bool =
   position.inCheck(position.us) and position.legalMoves().len == 0

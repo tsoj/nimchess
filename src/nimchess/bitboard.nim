@@ -252,11 +252,14 @@ func attackMaskKing(square: Square, occupancy: Bitboard): Bitboard =
   kingAttackTable[square]
 
 func attackMask*(piece: knight .. king, square: Square, occupancy: Bitboard): Bitboard =
-  const attackFunctions = [
-    knight: attackMaskKnight,
-    bishop: attackMaskBishop,
-    rook: attackMaskRook,
-    queen: attackMaskQueen,
-    king: attackMaskKing,
-  ]
-  attackFunctions[piece](square, occupancy)
+  case piece
+  of knight:
+    attackMaskKnight(square, occupancy)
+  of bishop:
+    attackMaskBishop(square, occupancy)
+  of rook:
+    attackMaskRook(square, occupancy)
+  of queen:
+    attackMaskQueen(square, occupancy)
+  of king:
+    attackMaskKing(square, occupancy)

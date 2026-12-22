@@ -1,5 +1,5 @@
 import unittest
-import nimchess/[position, strchess, perft]
+import nimchess/[position, strchess, perft, movegen]
 import testdata/examplefens
 
 import std/[terminal, times]
@@ -25,6 +25,23 @@ suite "Perft Tests":
 
   test "Pseudo legality check based perft correctness":
     testPerft(usePseudoLegalTest = true, maxNodes = max(1000, maxNumPerftNodes div 10))
+
+  test "legalMoves only leaves out moves that leave the king in check":
+    for (fen, _) in perftFens:
+      let root = fen.toPosition(suppressWarnings = true)
+      var positions = @[root]
+      for move in root.legalMoves:
+        positions.add root.doMove(move)
+
+      for position in positions:
+        var
+          moves: array[320, Move]
+          expected: seq[Move]
+        let numMoves = position.generateMoves(moves)
+        for move in moves[0 ..< numMoves]:
+          if not position.doMove(move).inCheck(position.us):
+            expected.add move
+        check position.legalMoves == expected
 
   test "Perft zero depth":
     let position = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".toPosition

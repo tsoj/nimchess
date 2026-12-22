@@ -21,17 +21,22 @@ func perft*(
 ): int64 =
   if depth <= 0:
     return 1
-  var moves: array[320, Move]
+  var moves {.noinit.}: array[320, Move]
   let numMoves =
     when usePseudoLegalTest:
       position.generateMovesViaPseudoLegalText(moves)
     else:
       position.generateMoves(moves)
   assert numMoves < 320
-  for move in moves[0 ..< numMoves]:
-    let newPosition = position.doMove(move)
-    if not newPosition.inCheck(position.us):
-      let nodes = newPosition.perft(depth - 1, usePseudoLegalTest = usePseudoLegalTest)
+  for move in moves.toOpenArray(0, numMoves - 1):
+    if not position.leavesKingInCheck(move):
+      let nodes =
+        if depth == 1:
+          1
+        else:
+          position.doMove(move).perft(
+            depth - 1, usePseudoLegalTest = usePseudoLegalTest
+          )
       when printRootMoveNodes:
-        debugEcho "    ", move, " ", nodes, " ", newPosition.fen
+        debugEcho "    ", move, " ", nodes, " ", position.doMove(move).fen
       result += nodes
