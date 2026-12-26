@@ -168,33 +168,33 @@ proc playMoves(server: var UciServer, params: seq[string]) =
   for param in params:
     server.game.addMove param
 
+proc uciPosStringToGame*(uciPosString: string): Game =
+  ## Converts the arguments of a UCI ``position`` command to a game, for example
+  ## ``startpos moves e2e4 e7e5`` or ``fen <fenstring> moves <m1> ... <mN>``.
+  ## The word ``fen`` and the moves are optional.
+  ## Raises ``ValueError`` if the FEN is malformed or a move is illegal.
+
+  # Normalize to "<fenstring> [moves ...]", so "startpos" and "fen" are handled the same
+  var words: seq[string]
+  for word in uciPosString.splitWhitespace:
+    case word
+    of "startpos":
+      words.add classicalStartPos.fen.splitWhitespace
+    of "fen":
+      discard
+    else:
+      words.add word
+
+  let
+    movesIndex = words.find("moves")
+    fenEnd = if movesIndex >= 0: movesIndex else: words.len
+
+  result = newGame(startPosition = words[0 ..< min(fenEnd, 6)].join(" ").toPosition)
+  for i in fenEnd + 1 ..< words.len:
+    result.addMove words[i]
+
 proc setPosition(server: var UciServer, params: seq[string]) =
-  var
-    index = 0
-    position: Position
-
-  if params.len >= 1 and params[0] == "startpos":
-    position = classicalStartPos
-    index = 1
-  elif params.len >= 1 and params[0] == "fen":
-    var fen = ""
-    index = 1
-    var numFenWords = 0
-    while params.len > index and params[index] != "moves":
-      if numFenWords < 6:
-        numFenWords += 1
-        fen &= " " & params[index]
-      index += 1
-    position = fen.toPosition
-  else:
-    sendInfoString "Unknown parameters"
-    return
-
-  server.game = newGame(startPosition = position)
-
-  if params.len > index and params[index] == "moves":
-    index += 1
-    server.playMoves params[index .. ^1]
+  server.game = params.join(" ").uciPosStringToGame
 
 proc go(server: var UciServer, params: seq[string]) =
   var goParams =
@@ -415,7 +415,7 @@ proc dispatchCommand(server: var UciServer, command: string): bool =
         server.playMoves(params)
       except CatchableError:
         try:
-          server.setPosition(@["fen"] & params)
+          server.setPosition(params)
         except CatchableError:
           sendInfoString("Unknown command: " & params[0])
 
