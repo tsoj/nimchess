@@ -5,111 +5,89 @@ type
   MoveType = enum
     notSomeMove
     normalMove
-    captureMove
     castledMove
     enPassantMove
-    normalPromotionKnightMove
-    capturePromotionKnightMove
-    normalPromotionBishopMove
-    capturePromotionBishopMove
-    normalPromotionRookMove
-    capturePromotionRookMove
-    normalPromotionQueenMove
-    capturePromotionQueenMove
 
-  Move* = distinct uint16
-  # source: [0..5], target: [6..11], MoveFlag: [12..15]
+  Move* = distinct uint32
+  # source: [0..6], target: [7..13], moved: [14..16], captured: [17..19],
+  # promoted: [20..22], MoveType: [23..24]
+  # All of this is stored xor `noMoveBits`, so that zero-initialized moves are `noMove`
 
 func `==`*(a, b: Move): bool {.borrow.}
 
-func getMoveType(
-    captured = false, enPassant = false, castled = false, promoted = noPiece
-): MoveType =
-  if enPassant:
-    assert captured and not castled and promoted == noPiece
-    return enPassantMove
-  if castled:
-    assert not captured and not enPassant and promoted == noPiece
-    return castledMove
-  if captured:
-    case promoted
-    of knight:
-      capturePromotionKnightMove
-    of bishop:
-      capturePromotionBishopMove
-    of rook:
-      capturePromotionRookMove
-    of queen:
-      capturePromotionQueenMove
-    else:
-      assert promoted == noPiece
-      captureMove
-  else:
-    case promoted
-    of knight:
-      normalPromotionKnightMove
-    of bishop:
-      normalPromotionBishopMove
-    of rook:
-      normalPromotionRookMove
-    of queen:
-      normalPromotionQueenMove
-    else:
-      assert promoted == noPiece
-      normalMove
+func toBits(
+    source, target: Square, moved, captured, promoted: Piece, moveType: MoveType
+): uint32 =
+  source.uint32 or (target.uint32 shl 7) or (moved.uint32 shl 14) or
+    (captured.uint32 shl 17) or (promoted.uint32 shl 20) or (moveType.uint32 shl 23)
+
+const noMoveBits = toBits(noSquare, noSquare, noPiece, noPiece, noPiece, notSomeMove)
+
+func bits(move: Move): uint32 =
+  move.uint32 xor noMoveBits
 
 func newMove*(
     source, target: Square,
-    captured = false,
+    moved: Piece,
+    captured = noPiece,
     enPassant = false,
     castled = false,
     promoted = noPiece,
 ): Move =
-  let moveType = getMoveType(captured, enPassant, castled, promoted)
-
+  ## Creates a move. For castling, `target` is the square of the rook. For en passant,
+  ## `captured` must be `pawn`.
   assert source != noSquare
   assert target != noSquare
-  assert source.uint16 in 0u16 .. 0b111111u16
-  assert target.uint16 in 0u16 .. 0b111111u16
-  assert moveType != notSomeMove
-  assert moveType.uint16 in 0u16 .. 0b1111u16
+  assert moved != noPiece
+  assert not enPassant or
+    (moved == pawn and captured == pawn and not castled and promoted == noPiece)
+  assert not castled or (moved == king and captured == noPiece and promoted == noPiece)
+  assert promoted == noPiece or (moved == pawn and promoted in knight .. queen)
 
-  Move(source.uint16 or (target.uint16 shl 6) or (moveType.uint16 shl 12))
+  let moveType =
+    if enPassant:
+      enPassantMove
+    elif castled:
+      castledMove
+    else:
+      normalMove
 
-const noMove*: Move = Move(notSomeMove.uint16 shl 12)
+  Move(toBits(source, target, moved, captured, promoted, moveType) xor noMoveBits)
+
+const noMove*: Move = Move(0)
 
 func moveType(move: Move): MoveType =
-  let i = (move.uint16 shr 12) and 0b1111u16
-  if i in (MoveType.low.uint16 .. MoveType.high.uint16):
-    MoveType(i)
-  else:
-    notSomeMove
+  MoveType((move.bits shr 23) and 0b11)
 
 func isNoMove*(move: Move): bool =
   move.moveType == notSomeMove
 
-static:
-  assert Move.default.isNoMove
-
 func source*(move: Move): Square =
-  Square(move.uint16 and 0b111111u16)
+  Square(move.bits and 0b1111111)
 
 func target*(move: Move): Square =
-  Square((move.uint16 shr 6) and 0b111111u16)
+  Square((move.bits shr 7) and 0b1111111)
+
+func moved*(move: Move): Piece =
+  Piece((move.bits shr 14) and 0b111)
+
+func captured*(move: Move): Piece =
+  Piece((move.bits shr 17) and 0b111)
 
 func promoted*(move: Move): Piece =
-  case move.moveType
-  of normalPromotionKnightMove, capturePromotionKnightMove: knight
-  of normalPromotionBishopMove, capturePromotionBishopMove: bishop
-  of normalPromotionRookMove, capturePromotionRookMove: rook
-  of normalPromotionQueenMove, capturePromotionQueenMove: queen
-  else: noPiece
+  Piece((move.bits shr 20) and 0b111)
+
+static:
+  assert Move.default == noMove
+  assert noMove.isNoMove
+  assert noMove.source == noSquare
+  assert noMove.target == noSquare
+  assert noMove.moved == noPiece
+  assert noMove.captured == noPiece
+  assert noMove.promoted == noPiece
 
 func isCapture*(move: Move): bool =
-  move.moveType in [
-    captureMove, capturePromotionKnightMove, capturePromotionBishopMove,
-    capturePromotionRookMove, capturePromotionQueenMove, enPassantMove,
-  ]
+  move.captured != noPiece
 
 func isTactical*(move: Move): bool =
   move.isCapture or move.promoted != noPiece
@@ -123,23 +101,9 @@ func isEnPassantCapture*(move: Move): bool =
 func `$`*(move: Move): string =
   if move.isNoMove:
     return "0000"
-  assert move.moveType != notSomeMove
   result = $move.source & $move.target
   if move.promoted != noPiece:
     result &= move.promoted.notation
-
-func moved*(move: Move, position: Position): Piece =
-  position.pieceAt(move.source)
-
-func captured*(move: Move, position: Position): Piece =
-  if move.isCastling:
-    noPiece
-  elif move.isEnPassantCapture:
-    pawn
-  elif move.isCapture:
-    position.pieceAt(move.target)
-  else:
-    noPiece
 
 func castlingSide*(move: Move, position: Position): CastlingSide =
   if move.target == position.rookSource[position.us][queenside]:
@@ -150,8 +114,7 @@ func enPassantTargetSquare*(move: Move, position: Position): Square =
   template flipOrNot(sq: Square): auto =
     if position.us == white: sq else: sq.mirrorVertically
 
-  if position[pawn].isSet(move.source) and
-      not empty(move.source.toBitboard and rank(a2.flipOrNot())) and
+  if move.moved == pawn and not empty(move.source.toBitboard and rank(a2.flipOrNot())) and
       not empty(move.target.toBitboard and rank(a4.flipOrNot())):
     let targetSquare = toSquare(rank(a3.flipOrNot()) and file(move.source))
     if not empty(
@@ -169,8 +132,8 @@ func isPseudoLegal*(position: Position, move: Move): bool =
   let
     target = move.target
     source = move.source
-    moved = move.moved(position)
-    captured = move.captured(position)
+    moved = move.moved
+    captured = move.captured
     promoted = move.promoted
     capturedEnPassant = move.isEnPassantCapture
     us = position.us
@@ -178,14 +141,8 @@ func isPseudoLegal*(position: Position, move: Move): bool =
     occupancy = position.occupancy
     enPassantTarget = move.enPassantTargetSquare(position)
 
-  if move.isCapture != (captured != noPiece):
-    return false
-
-  if moved notin pawn .. king or source notin a1 .. h8 or target notin a1 .. h8:
-    return false
-
   # check that moved is okay
-  if not position[us, moved].isSet(source):
+  if moved == noPiece or not position[us, moved].isSet(source):
     return false
 
   # check that target is okay, but handle castle case extra
@@ -201,11 +158,11 @@ func isPseudoLegal*(position: Position, move: Move): bool =
 
   # handle the captured en passant case
   if capturedEnPassant:
+    if moved != pawn or captured != pawn:
+      return false
     if not target.toBitboard.isSet(position.enPassantTarget):
       return false
     if not empty(target.toBitboard and occupancy):
-      return false
-    if moved != pawn or captured != pawn:
       return false
 
   if (moved in [knight, bishop, rook, queen] or (moved == king and not move.isCastling)) and
@@ -219,8 +176,6 @@ func isPseudoLegal*(position: Position, move: Move): bool =
         empty(target.toBitboard and attackMaskPawnCapture(source, us)):
       return false
     elif captured == noPiece:
-      if move.moveType == captureMove:
-        return false
       if target.toBitboard != attackMaskPawnQuiet(source, us):
         if not empty(occupancy and attackMaskPawnQuiet(source, us)):
           return false
@@ -288,8 +243,8 @@ func doMove*(
   let
     target = move.target
     source = move.source
-    moved = move.moved(position)
-    captured = move.captured(position)
+    moved = move.moved
+    captured = move.captured
     promoted = move.promoted
     us = position.us
     enemy = position.enemy

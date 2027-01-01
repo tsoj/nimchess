@@ -5,13 +5,15 @@ func addMove(
     moves: var openArray[Move],
     index: var int,
     source, target: Square,
-    captured, castled, capturedEnPassant: bool,
+    moved, captured: Piece,
+    castled, capturedEnPassant: bool,
     promoted: Piece,
 ) =
   if moves.len > index:
     moves[index] = newMove(
       source = source,
       target = target,
+      moved = moved,
       captured = captured,
       enPassant = capturedEnPassant,
       castled = castled,
@@ -31,7 +33,8 @@ func generateCaptures(
         result,
         source = source,
         target = target,
-        captured = true,
+        moved = piece,
+        captured = position.pieceAt(target),
         castled = false,
         capturedEnPassant = false,
         promoted = noPiece,
@@ -48,7 +51,8 @@ func generateQuiets(
         result,
         source = source,
         target = target,
-        captured = false,
+        moved = piece,
+        captured = noPiece,
         castled = false,
         capturedEnPassant = false,
         promoted = noPiece,
@@ -68,13 +72,14 @@ func generatePawnCaptures(position: Position, moves: var openArray[Move]): int =
       moves: var openArray[Move],
       counter: var int,
       source, target: Square,
-      captured: bool,
+      captured: Piece,
   ) =
     for promoted in knight .. queen:
       moves.addMove(
         counter,
         source = source,
         target = target,
+        moved = pawn,
         captured = captured,
         castled = false,
         capturedEnPassant = false,
@@ -95,13 +100,18 @@ func generatePawnCaptures(position: Position, moves: var openArray[Move]): int =
         capturedEnPassant = target == position.enPassantTarget
 
       if target notin a2 .. h7:
-        moves.addPromotions(result, source, target, captured = true)
+        moves.addPromotions(result, source, target, captured = position.pieceAt(target))
       else:
         moves.addMove(
           result,
           source = source,
           target = target,
-          captured = true,
+          moved = pawn,
+          captured =
+            if capturedEnPassant:
+              pawn
+            else:
+              position.pieceAt(target),
           castled = false,
           capturedEnPassant = capturedEnPassant,
           promoted = noPiece,
@@ -110,7 +120,7 @@ func generatePawnCaptures(position: Position, moves: var openArray[Move]): int =
   # quiet promotions
   for target in position[pawn, us].up(us) and homeRank(enemy) and not position.occupancy:
     let source = target.up(enemy)
-    moves.addPromotions(result, source, target, captured = false)
+    moves.addPromotions(result, source, target, captured = noPiece)
 
 func generatePawnQuiets(position: Position, moves: var openArray[Move]): int =
   let
@@ -125,7 +135,8 @@ func generatePawnQuiets(position: Position, moves: var openArray[Move]): int =
       result,
       source = source,
       target = target,
-      captured = false,
+      moved = pawn,
+      captured = noPiece,
       castled = false,
       capturedEnPassant = false,
       promoted = noPiece,
@@ -140,7 +151,8 @@ func generatePawnQuiets(position: Position, moves: var openArray[Move]): int =
       result,
       source = source,
       target = target,
-      captured = false,
+      moved = pawn,
+      captured = noPiece,
       castled = false,
       capturedEnPassant = false,
       promoted = noPiece,
@@ -178,7 +190,8 @@ func generateCastlingMoves(position: Position, moves: var openArray[Move]): int 
       result,
       source = kingSource,
       target = rookSource,
-      captured = false,
+      moved = king,
+      captured = noPiece,
       castled = true,
       capturedEnPassant = false,
       promoted = noPiece,

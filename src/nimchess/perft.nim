@@ -4,14 +4,26 @@ export position
 func generateMovesViaPseudoLegalText(
     position: Position, moves: var openArray[Move]
 ): int =
-  static:
-    assert sizeof(uint16) == sizeof(Move)
+  ## Tests all moves that fit to the pieces on the source and target squares.
   result = 0
-  for i in uint16.low .. uint16.high:
-    let move = cast[Move](i)
-    if position.isPseudoLegal(move):
-      moves[result] = move
+
+  template addIfPseudoLegal(move: Move) =
+    let m = move
+    if position.isPseudoLegal(m):
+      moves[result] = m
       result += 1
+
+  for source in position.occupancy:
+    let moved = position.pieceAt(source)
+    for target in a1 .. h8:
+      let captured = position.pieceAt(target)
+      addIfPseudoLegal newMove(source, target, moved, captured)
+      if moved == king:
+        addIfPseudoLegal newMove(source, target, moved, castled = true)
+      if moved == pawn:
+        addIfPseudoLegal newMove(source, target, moved, pawn, enPassant = true)
+        for promoted in knight .. queen:
+          addIfPseudoLegal newMove(source, target, moved, captured, promoted = promoted)
 
 func perft*(
     position: Position,

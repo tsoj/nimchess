@@ -59,7 +59,21 @@ func sanToMove*(
       moved == king and not isCapture and promoted == noPiece and
       target in position.rookSource[us]
 
-  let isPieceMove = moved != pawn and not isCastling
+  let
+    isPieceMove = moved != pawn and not isCastling
+    isEnPassant =
+      moved == pawn and isCapture and promoted == noPiece and
+      target == position.enPassantTarget
+    captured =
+      if isEnPassant:
+        pawn
+      elif isCapture:
+        position.pieceAt(target)
+      else:
+        noPiece
+
+  if isCapture and captured == noPiece:
+    return noMove
 
   sources &= position[moved]
   if isPieceMove:
@@ -75,8 +89,9 @@ func sanToMove*(
     let move = newMove(
       source = source,
       target = target,
-      captured = isCapture,
-      enPassant = moved == pawn and isCapture and target == position.enPassantTarget,
+      moved = moved,
+      captured = captured,
+      enPassant = isEnPassant,
       castled = isCastling,
       promoted = promoted,
     )

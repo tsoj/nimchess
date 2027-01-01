@@ -44,7 +44,7 @@ No external Nim dependencies — only the Nim stdlib is used. Do not add third-p
 ## Key Architecture & Types
 
 - **Bitboard-centric**: Board representation uses `Bitboard` (`uint64`). `Position` stores pieces as `array[pawn..king, Bitboard]` and colors as `array[white..black, Bitboard]`.
-- **`Move` is `distinct uint16`**: An opaque type — do not manipulate the bits directly. Use the provided functions to create moves (`newMove`) and query properties (`source`, `target`, `promoted`, `isCapture`, `isCastling`, `isNoMove`, etc.). An empty/zero move is given with the constant `noMove`.
+- **`Move` is `distinct uint32`**: An opaque type — do not manipulate the bits directly. Use the provided functions to create moves (`newMove`) and query properties (`source`, `target`, `moved`, `captured`, `promoted`, `isCapture`, `isCastling`, `isNoMove`, etc.). None of these need a `Position`. An empty/zero move is given with the constant `noMove`. Zero-initialized moves are equal to `noMove`.
 - **`doMove` returns a new `Position`**: It is a functional/pure operation, not mutating. Do not expect in-place mutation.
 - **`Game.startPosition` is the only source for the starting position**: The PGN parser and `newGame` don't store `FEN`/`SetUp` in `Game.headers`. `toPgnString` generates these tags and asserts that they were not set manually.
 - **`Square` is an enum** with `noSquare` sentinel. `ColoredPiece` is a case object discriminated on `piece` (with `noPiece` as the empty variant) — always match the discriminator correctly.

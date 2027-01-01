@@ -673,12 +673,12 @@ lines } e5 *
   test "SAN disambiguation":
     # The knight on e2 is pinned, so only the knight on b1 can move to c3
     check "Nc3".toMove("4r1k1/8/8/8/8/8/4N3/1N2K3 w - - 0 1".toPosition) ==
-      newMove(b1, c3)
+      newMove(b1, c3, knight)
     # Without the pin it is ambiguous
     const ambiguousFen = "6k1/8/8/8/8/8/4N3/1N2K3 w - - 0 1"
     expect ValueError:
       discard "Nc3".toMove(ambiguousFen.toPosition)
-    check "Nec3".toMove(ambiguousFen.toPosition) == newMove(e2, c3)
+    check "Nec3".toMove(ambiguousFen.toPosition) == newMove(e2, c3, knight)
 
   test "Castling written as king moving onto its own rook":
     for (fen, san, castlingSan) in [

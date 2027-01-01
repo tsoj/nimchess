@@ -276,8 +276,8 @@ func toSAN*(move: Move, position: Position): string =
     newPosition = position.doMove move
     moveFile = ($move.source)[0]
     moveRank = ($move.source)[1]
-    moved = move.moved(position)
-    captured = move.captured(position)
+    moved = move.moved
+    captured = move.captured
 
   if moved != pawn:
     result = moved.notation.toUpperAscii
@@ -299,7 +299,7 @@ func toSAN*(move: Move, position: Position): string =
           otherMoveFile = ($otherMove.source)[0]
           otherMoveRank = ($otherMove.source)[1]
 
-        if otherMove.moved(position) == moved and otherMove.target == move.target and
+        if otherMove.moved == moved and otherMove.target == move.target and
             otherMove.source != move.source and
             fromFile.get(otherwise = otherMoveFile) == otherMoveFile and
             fromRank.get(otherwise = otherMoveRank) == otherMoveRank:
